@@ -1,0 +1,199 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Pronunciation Coach - AI-powered pronunciation training
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE_NAME:
+          Ref: ProgressTable
+        AUDIO_BUCKET:
+          Ref: AudioBucket
+        BEDROCK_MODEL_ID: us.anthropic.claude-sonnet-4-20250514
+Resources:
+  PronunciationApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowOrigin: '''*'''
+        AllowMethods: '''GET,POST,OPTIONS'''
+        AllowHeaders: '''Content-Type,Authorization'''
+    Metadata:
+      SamResourceId: PronunciationApi
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: pronunciation-ws
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.action
+    Metadata:
+      SamResourceId: WebSocketApi
+  ScoreFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: score_handler.handler
+      CodeUri: s3://aws-sam-cli-managed-default-samclisourcebucket-wem8oi6id2up/1feb29dd930d9b7615a260f7770b0b61
+      Description: Compare expected vs transcribed text and compute score
+      Events:
+        Score:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: PronunciationApi
+            Path: /score
+            Method: POST
+      Policies:
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: ProgressTable
+      - S3CrudPolicy:
+          BucketName:
+            Ref: AudioBucket
+    Metadata:
+      SamResourceId: ScoreFunction
+  FeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: feedback_handler.handler
+      CodeUri: s3://aws-sam-cli-managed-default-samclisourcebucket-wem8oi6id2up/1feb29dd930d9b7615a260f7770b0b61
+      Description: Generate pronunciation feedback via Bedrock
+      Timeout: 60
+      Events:
+        Feedback:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: PronunciationApi
+            Path: /feedback
+            Method: POST
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action:
+          - bedrock:InvokeModel
+          Resource: '*'
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: ProgressTable
+    Metadata:
+      SamResourceId: FeedbackFunction
+  SentencesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: sentences_handler.handler
+      CodeUri: s3://aws-sam-cli-managed-default-samclisourcebucket-wem8oi6id2up/1feb29dd930d9b7615a260f7770b0b61
+      Description: Generate targeted practice sentences via Bedrock
+      Timeout: 60
+      Events:
+        Sentences:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: PronunciationApi
+            Path: /sentences
+            Method: POST
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action:
+          - bedrock:InvokeModel
+          Resource: '*'
+      - DynamoDBReadPolicy:
+          TableName:
+            Ref: ProgressTable
+    Metadata:
+      SamResourceId: SentencesFunction
+  PollyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: polly_handler.handler
+      CodeUri: s3://aws-sam-cli-managed-default-samclisourcebucket-wem8oi6id2up/1feb29dd930d9b7615a260f7770b0b61
+      Description: Generate correct pronunciation audio via Polly
+      Events:
+        Polly:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: PronunciationApi
+            Path: /speak
+            Method: POST
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action:
+          - polly:SynthesizeSpeech
+          Resource: '*'
+      - S3CrudPolicy:
+          BucketName:
+            Ref: AudioBucket
+    Metadata:
+      SamResourceId: PollyFunction
+  TranscribeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: transcribe_handler.handler
+      CodeUri: s3://aws-sam-cli-managed-default-samclisourcebucket-wem8oi6id2up/1feb29dd930d9b7615a260f7770b0b61
+      Description: Handle WebSocket audio stream and invoke Transcribe
+      Timeout: 300
+      MemorySize: 512
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action:
+          - transcribe:StartStreamTranscription
+          Resource: '*'
+      - S3CrudPolicy:
+          BucketName:
+            Ref: AudioBucket
+    Metadata:
+      SamResourceId: TranscribeFunction
+  ProgressTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: pronunciation-progress
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: userId
+        AttributeType: S
+      - AttributeName: sessionId
+        AttributeType: S
+      KeySchema:
+      - AttributeName: userId
+        KeyType: HASH
+      - AttributeName: sessionId
+        KeyType: RANGE
+    Metadata:
+      SamResourceId: ProgressTable
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: pronunciation-coach-audio-${AWS::AccountId}
+      LifecycleConfiguration:
+        Rules:
+        - Id: ExpireOldAudio
+          Status: Enabled
+          ExpirationInDays: 30
+    Metadata:
+      SamResourceId: AudioBucket
+Outputs:
+  ApiUrl:
+    Description: REST API endpoint
+    Value:
+      Fn::Sub: https://${PronunciationApi}.execute-api.${AWS::Region}.amazonaws.com/prod
+  WebSocketUrl:
+    Description: WebSocket endpoint for live audio
+    Value:
+      Fn::Sub: wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod
+  AudioBucketName:
+    Description: S3 bucket for audio recordings
+    Value:
+      Ref: AudioBucket
+  TableName:
+    Description: DynamoDB table for user progress
+    Value:
+      Ref: ProgressTable

@@ -17,6 +17,21 @@ table = dynamodb.Table(os.environ.get("TABLE_NAME", "pronunciation-progress"))
 FILLER_WORDS = {"um", "uh", "er", "ah", "like", "you know", "so"}
 
 
+CJK_RANGES = (
+    ('一', '鿿'),   # CJK Unified Ideographs
+    ('぀', 'ゟ'),   # Hiragana
+    ('゠', 'ヿ'),   # Katakana
+    ('가', '힯'),   # Korean Hangul
+    ('㐀', '䶿'),   # CJK Extension A
+)
+
+
+def is_cjk(text):
+    """Check if text is primarily CJK (Chinese/Japanese/Korean) — no spaces between words."""
+    cjk_count = sum(1 for c in text if any(start <= c <= end for start, end in CJK_RANGES))
+    return cjk_count > len(text) * 0.3
+
+
 def normalize_text(text):
     """Lowercase, strip punctuation, collapse whitespace."""
     text = text.lower().strip()
@@ -25,14 +40,23 @@ def normalize_text(text):
     return text
 
 
-def word_match_score(expected_words, spoken_words):
-    """Score based on how many expected words were spoken correctly."""
-    if not expected_words:
+def tokenize(text):
+    """Split text into comparable units — words for English, characters for CJK."""
+    normalized = normalize_text(text)
+    if is_cjk(normalized):
+        # Character-level tokenization for CJK languages
+        return [c for c in normalized if c.strip()]
+    return normalized.split()
+
+
+def word_match_score(expected_tokens, spoken_tokens):
+    """Score based on how many expected tokens (words or characters) match."""
+    if not expected_tokens:
         return 0.0
 
-    matcher = SequenceMatcher(None, expected_words, spoken_words)
+    matcher = SequenceMatcher(None, expected_tokens, spoken_tokens)
     matches = sum(block.size for block in matcher.get_matching_blocks())
-    return matches / len(expected_words)
+    return matches / len(expected_tokens)
 
 
 def confidence_score(word_confidences):
@@ -48,25 +72,29 @@ def filler_penalty(spoken_words):
     return max(0, 1.0 - (filler_count * 0.05))
 
 
-def speaking_rate_score(word_count, duration_seconds, target_wpm=130):
-    """Score based on speaking rate vs target (130 WPM is natural English)."""
+def speaking_rate_score(token_count, duration_seconds, is_cjk_text=False):
+    """Score based on speaking rate vs target.
+    English: ~130 words/min. CJK: ~250 characters/min.
+    """
     if duration_seconds <= 0:
         return 0.5
-    actual_wpm = (word_count / duration_seconds) * 60
-    deviation = abs(actual_wpm - target_wpm) / target_wpm
+    target = 250 if is_cjk_text else 130
+    actual = (token_count / duration_seconds) * 60
+    deviation = abs(actual - target) / target
     return max(0, 1.0 - deviation)
 
 
 def compute_score(expected, transcript, word_confidences=None, duration_seconds=0):
     """Compute composite pronunciation score (0-100)."""
-    expected_words = normalize_text(expected).split()
-    spoken_words = normalize_text(transcript).split()
+    expected_words = tokenize(expected)
+    spoken_words = tokenize(transcript)
 
     # Component scores (0-1 each)
     match = word_match_score(expected_words, spoken_words)
     conf = confidence_score(word_confidences or [])
     filler = filler_penalty(spoken_words)
-    rate = speaking_rate_score(len(spoken_words), duration_seconds) if duration_seconds > 0 else 0.7
+    cjk = is_cjk(expected)
+    rate = speaking_rate_score(len(spoken_words), duration_seconds, is_cjk_text=cjk) if duration_seconds > 0 else 0.7
 
     # Weighted composite
     score = (
