@@ -7,7 +7,7 @@ import React, { useState, useRef } from 'react'
  * For the MVP, we record the full audio clip, then send it to Transcribe
  * via the backend. For v2, we'll stream audio in real-time via WebSocket.
  */
-function Recorder({ onTranscript }) {
+function Recorder({ onTranscript, language = 'en-US' }) {
   const [recording, setRecording] = useState(false)
   const [transcript, setTranscript] = useState('')
   const mediaRecorderRef = useRef(null)
@@ -73,7 +73,7 @@ function Recorder({ onTranscript }) {
     const recognition = new SpeechRecognition()
     recognition.continuous = true
     recognition.interimResults = true
-    recognition.lang = 'en-US'
+    recognition.lang = language
 
     recognition.onresult = (event) => {
       let finalTranscript = ''
