@@ -76,6 +76,29 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref ProgressTable
 
+  SentencesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: sentences_handler.handler
+      CodeUri: ../backend/lambdas/
+      Description: Generate targeted practice sentences via Bedrock
+      Timeout: 60
+      Events:
+        Sentences:
+          Type: Api
+          Properties:
+            RestApiId: !Ref PronunciationApi
+            Path: /sentences
+            Method: POST
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProgressTable
+
   PollyFunction:
     Type: AWS::Serverless::Function
     Properties:

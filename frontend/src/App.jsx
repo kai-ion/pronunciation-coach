@@ -123,13 +123,38 @@ const SENTENCES_BY_LANGUAGE = {
 
 function App() {
   const [language, setLanguage] = useState('en-US')
+  const [difficulty, setDifficulty] = useState('medium')
   const [sentenceIndex, setSentenceIndex] = useState(0)
+  const [customSentences, setCustomSentences] = useState(null)
+  const [generating, setGenerating] = useState(false)
   const [result, setResult] = useState(null)
   const [feedback, setFeedback] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const sentences = SENTENCES_BY_LANGUAGE[language] || SENTENCES_BY_LANGUAGE['en-US']
+  const defaultSentences = SENTENCES_BY_LANGUAGE[language] || SENTENCES_BY_LANGUAGE['en-US']
+  const sentences = customSentences || defaultSentences
   const currentSentence = sentences[sentenceIndex % sentences.length]
+
+  const generateSentences = async () => {
+    setGenerating(true)
+    try {
+      const res = await fetch(`${API_URL}/sentences`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language, difficulty, userId: 'user-1', count: 5 }),
+      })
+      const data = await res.json()
+      if (data.sentences && data.sentences.length > 0) {
+        setCustomSentences(data.sentences)
+        setSentenceIndex(0)
+        setResult(null)
+        setFeedback('')
+      }
+    } catch (err) {
+      console.log('Backend not available, using default sentences')
+    }
+    setGenerating(false)
+  }
 
   const handleTranscript = async (transcript, wordConfidences, durationSeconds) => {
     setLoading(true)
@@ -176,6 +201,7 @@ function App() {
   const handleLanguageChange = (e) => {
     setLanguage(e.target.value)
     setSentenceIndex(0)
+    setCustomSentences(null)
     setResult(null)
     setFeedback('')
   }
@@ -187,27 +213,65 @@ function App() {
       <h1>Pronunciation Coach</h1>
       <p style={{ color: '#666' }}>Read the sentence below aloud. Get instant feedback on your pronunciation.</p>
 
-      {/* Language Selector */}
-      <div style={{ marginBottom: 20, textAlign: 'center' }}>
-        <label style={{ fontSize: 14, color: '#666', marginRight: 8 }}>Language:</label>
-        <select
-          value={language}
-          onChange={handleLanguageChange}
-          style={{
-            padding: '8px 16px',
-            fontSize: 16,
-            borderRadius: 8,
-            border: '1px solid #d1d5db',
-            background: 'white',
-            cursor: 'pointer',
-          }}
-        >
-          {LANGUAGES.map(lang => (
-            <option key={lang.code} value={lang.code}>
-              {lang.flag} {lang.label}
-            </option>
-          ))}
-        </select>
+      {/* Language & Difficulty Selector */}
+      <div style={{ marginBottom: 20, textAlign: 'center', display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+        <div>
+          <label style={{ fontSize: 13, color: '#666', display: 'block', marginBottom: 4 }}>Language</label>
+          <select
+            value={language}
+            onChange={handleLanguageChange}
+            style={{
+              padding: '8px 16px',
+              fontSize: 15,
+              borderRadius: 8,
+              border: '1px solid #d1d5db',
+              background: 'white',
+              cursor: 'pointer',
+            }}
+          >
+            {LANGUAGES.map(lang => (
+              <option key={lang.code} value={lang.code}>
+                {lang.flag} {lang.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label style={{ fontSize: 13, color: '#666', display: 'block', marginBottom: 4 }}>Difficulty</label>
+          <select
+            value={difficulty}
+            onChange={(e) => { setDifficulty(e.target.value); setCustomSentences(null) }}
+            style={{
+              padding: '8px 16px',
+              fontSize: 15,
+              borderRadius: 8,
+              border: '1px solid #d1d5db',
+              background: 'white',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div style={{ alignSelf: 'flex-end' }}>
+          <button
+            onClick={generateSentences}
+            disabled={generating}
+            style={{
+              padding: '8px 16px',
+              fontSize: 14,
+              borderRadius: 8,
+              border: '1px solid #8b5cf6',
+              background: generating ? '#e5e7eb' : '#f5f3ff',
+              color: '#7c3aed',
+              cursor: generating ? 'wait' : 'pointer',
+            }}
+          >
+            {generating ? 'Generating...' : 'Generate New Sentences'}
+          </button>
+        </div>
       </div>
 
       <div style={{
