@@ -1,0 +1,158 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Pronunciation Coach - AI-powered pronunciation training
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref ProgressTable
+        AUDIO_BUCKET: !Ref AudioBucket
+        BEDROCK_MODEL_ID: us.anthropic.claude-sonnet-4-20250514
+
+Resources:
+
+  # --- API Gateway (REST) ---
+  PronunciationApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowOrigin: "'*'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+
+  # --- WebSocket API (for live audio streaming) ---
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: pronunciation-ws
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: "$request.body.action"
+
+  # --- Lambda Functions ---
+  ScoreFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: score_handler.handler
+      CodeUri: ../backend/lambdas/
+      Description: Compare expected vs transcribed text and compute score
+      Events:
+        Score:
+          Type: Api
+          Properties:
+            RestApiId: !Ref PronunciationApi
+            Path: /score
+            Method: POST
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProgressTable
+        - S3CrudPolicy:
+            BucketName: !Ref AudioBucket
+
+  FeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: feedback_handler.handler
+      CodeUri: ../backend/lambdas/
+      Description: Generate pronunciation feedback via Bedrock
+      Timeout: 60
+      Events:
+        Feedback:
+          Type: Api
+          Properties:
+            RestApiId: !Ref PronunciationApi
+            Path: /feedback
+            Method: POST
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProgressTable
+
+  PollyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: polly_handler.handler
+      CodeUri: ../backend/lambdas/
+      Description: Generate correct pronunciation audio via Polly
+      Events:
+        Polly:
+          Type: Api
+          Properties:
+            RestApiId: !Ref PronunciationApi
+            Path: /speak
+            Method: POST
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - polly:SynthesizeSpeech
+              Resource: "*"
+        - S3CrudPolicy:
+            BucketName: !Ref AudioBucket
+
+  TranscribeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: transcribe_handler.handler
+      CodeUri: ../backend/lambdas/
+      Description: Handle WebSocket audio stream and invoke Transcribe
+      Timeout: 300
+      MemorySize: 512
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - transcribe:StartStreamTranscription
+              Resource: "*"
+        - S3CrudPolicy:
+            BucketName: !Ref AudioBucket
+
+  # --- DynamoDB ---
+  ProgressTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: pronunciation-progress
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: sessionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: sessionId
+          KeyType: RANGE
+
+  # --- S3 Bucket ---
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub pronunciation-coach-audio-${AWS::AccountId}
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldAudio
+            Status: Enabled
+            ExpirationInDays: 30
+
+Outputs:
+  ApiUrl:
+    Description: REST API endpoint
+    Value: !Sub "https://${PronunciationApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  WebSocketUrl:
+    Description: WebSocket endpoint for live audio
+    Value: !Sub "wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  AudioBucketName:
+    Description: S3 bucket for audio recordings
+    Value: !Ref AudioBucket
+  TableName:
+    Description: DynamoDB table for user progress
+    Value: !Ref ProgressTable
